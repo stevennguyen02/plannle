@@ -10,7 +10,12 @@ import {
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ProjectStore } from './projectStore';
-import type { LevelMeta, PoiData, StickyNoteData } from '../shared/types';
+import type {
+  LevelMeta,
+  LightArtifact,
+  PoiData,
+  StickyNoteData,
+} from '../shared/types';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -187,6 +192,19 @@ function registerIpcHandlers(): void {
     'plannle:removeImageFromSticky',
     (_e, relPath: string, stickyId: string, filename: string) =>
       store.removeImageFromSticky(relPath, stickyId, filename),
+  );
+
+  ipcMain.handle('plannle:listLightArtifacts', () =>
+    store.listLightArtifacts(),
+  );
+  ipcMain.handle('plannle:createLightArtifact', (_e, name: string) =>
+    store.createLightArtifact(name),
+  );
+  ipcMain.handle('plannle:saveLightArtifact', (_e, artifact: LightArtifact) =>
+    store.saveLightArtifact(artifact),
+  );
+  ipcMain.handle('plannle:deleteLightArtifact', (_e, artifactId: string) =>
+    store.deleteLightArtifact(artifactId),
   );
 }
 

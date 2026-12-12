@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import type {
   LevelMeta,
   LevelTreeNode,
+  LightArtifact,
   LoadedLevel,
   PoiData,
   ProjectMeta,
@@ -14,6 +15,7 @@ import type {
 } from '../shared/types';
 
 const LEVELS_DIR = 'levels';
+const LIGHTING_DIR = 'lighting';
 const POIS_DIR = 'pois';
 const STICKIES_DIR = 'stickies';
 
@@ -370,6 +372,22 @@ export class ProjectStore {
         updatedAt: now,
       };
       await writeJson(metaPath, meta);
+    } else {
+      const defaultThick = meta.defaultWallThickness || 0.25;
+      meta = {
+        ...meta,
+        defaultWallThickness: defaultThick,
+        walls: (meta.walls ?? []).map((w) => {
+          if (
+            w.thickness == null ||
+            Math.abs(w.thickness - defaultThick) <= 1e-4
+          ) {
+            const { thickness: _unused, ...rest } = w;
+            return rest;
+          }
+          return w;
+        }),
+      };
     }
 
     const pois = await this.loadPois(relPath, levelDir);
@@ -671,5 +689,85 @@ export class ProjectStore {
       images,
       noteMd,
     });
+  }
+
+  async listLightArtifacts(): Promise<LightArtifact[]> {
+    const lightingDir = this.resolveProjectPath(LIGHTING_DIR);
+    await fs.mkdir(lightingDir, { recursive: true });
+    const entries = await fs.readdir(lightingDir, { withFileTypes: true });
+    const artifacts: LightArtifact[] = [];
+
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const data = await readJson<LightArtifact>(
+        path.join(lightingDir, entry.name),
+      );
+      if (data && data.id) {
+        artifacts.push({
+          ...data,
+          room: {
+            backdropColor: data.room?.backdropColor ?? '#7a7a7e',
+            ambientIntensity: data.room?.ambientIntensity ?? 0.14,
+            ambientColor: data.room?.ambientColor ?? '#ffffff',
+            exposure: data.room?.exposure ?? 1.0,
+            showReferenceProps: data.room?.showReferenceProps ?? true,
+          },
+          lights: Array.isArray(data.lights) ? data.lights : [],
+        });
+      }
+    }
+
+    artifacts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return artifacts;
+  }
+
+  async createLightArtifact(name: string): Promise<LightArtifact> {
+    const lightingDir = this.resolveProjectPath(LIGHTING_DIR);
+    await fs.mkdir(lightingDir, { recursive: true });
+
+    const trimmed = name.trim() || 'Untitled Light Study';
+    const baseSlug = sanitizeFolderName(trimmed).toLowerCase();
+    let id = baseSlug;
+    let counter = 2;
+    while (existsSync(path.join(lightingDir, `${id}.json`))) {
+      id = `${baseSlug}-${counter++}`;
+    }
+
+    const now = new Date().toISOString();
+    const artifact: LightArtifact = {
+      id,
+      name: trimmed,
+      room: {
+        backdropColor: '#7a7a7e',
+        ambientIntensity: 0.14,
+        ambientColor: '#ffffff',
+        exposure: 1.0,
+        showReferenceProps: true,
+      },
+      lights: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await writeJson(path.join(lightingDir, `${id}.json`), artifact);
+    return artifact;
+  }
+
+  async saveLightArtifact(artifact: LightArtifact): Promise<LightArtifact> {
+    const safeId = sanitizeFolderName(artifact.id);
+    const filePath = this.resolveProjectPath(LIGHTING_DIR, `${safeId}.json`);
+    const updated: LightArtifact = {
+      ...artifact,
+      id: safeId,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeJson(filePath, updated);
+    return updated;
+  }
+
+  async deleteLightArtifact(artifactId: string): Promise<void> {
+    const safeId = sanitizeFolderName(artifactId);
+    const filePath = this.resolveProjectPath(LIGHTING_DIR, `${safeId}.json`);
+    await fs.rm(filePath, { force: true });
   }
 }

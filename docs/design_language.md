@@ -25,7 +25,7 @@ This living document captures the user's preferences for **Plannle** — its phi
 
 ### 2D Floor Plan Editor
 - Architectural canvas with live wall length readouts in the level's active spatial unit and zero bottom status/hint overlays so the canvas stays completely clean.
-- **Tools & Hotkeys:** Selection tools include **Select** (`S`), **Square**, and **Lasso** with full multi-selection editing and bulk delete — pressing `Tab` jumps to **Select** first, then cycles `Select → Square → Lasso → Select`. Drawing & pin tools are **Line** (`L`), **Pencil** (`P`), and **Pin POI** (`Shift+P`).
+- **Tools & Hotkeys:** **Select** (`S`) is the default active tool on entry. Selection tools include **Select** (`S`), **Square**, and **Lasso** with full multi-selection editing and bulk delete — pressing `Tab` jumps to **Select** first, then cycles `Select → Square → Lasso → Select`. Drawing & pin tools are **Line** (`L`), **Pencil** (`P`), and **Pin POI** (`Shift+P`).
 - **Undo / Redo:** Toolbar Undo/Redo buttons plus standard `Cmd+Z` / `Shift+Cmd+Z` shortcuts for floor plan edits (walls, pencil strokes, endpoint drags, bulk edits, deletions, and unit changes).
 - **Smart Wall Snapping:** Simple **Snap** On/Off toggle (no snap-size parameter). When on, the draw dot snaps smoothly onto any point inside an existing wall centerline at any angle so you can glide freely along the wall, and locks magnetically onto wall endpoints.
 - **Scrubbable Numeric Fields:** Never use browser up/down spinner arrows on numeric fields. Place the unit metric **inside** the input box (e.g., `3.4 m`), and allow left/right horizontal mouse dragging (`ew-resize`) to adjust values or clicking to type directly.
@@ -48,10 +48,15 @@ This living document captures the user's preferences for **Plannle** — its phi
 - **POIs in 3D:** Rendered as floating/standing slabs that slowly spin and swivel ("like an object minding its own business") with reference images rendered directly onto the slab faces. Interacting (`E` or Click) opens the Markdown note and full image gallery.
 - **Sticky Notes in 3D:** Surface pins for non-floor surfaces (walls, etc.) with Markdown notes and images. They do **not** render slab images on the surface; instead, they are **bright baby-blue with pulsing sparkles** so they are unmistakable from a distance, and interacting opens the reader/viewer for their Markdown and images.
 
+### Light Studio (3D Lighting Sandbox)
+- **All-in-3D Neutral Backdrop Room:** Opening Light Studio or creating a new **Light Artifact** (persisted as `<project>/lighting/<id>.json`) drops the user immediately into a 3D matte neutral-gray cyclorama room with toggleable look-dev reference props (matte sphere, chrome sphere, dark satin sphere, neutral plinth) and configurable backdrop tone, ambient fill, and exposure.
+- **Minecraft-Style Bottom Hotbar (`1`–`7`):** Houses all light types — **Point**, **Spot**, **Mesh Area** (`RectAreaLight` + emissive panel), **Mesh Tube** (linear glowing bar), **Mesh Orb** (emissive sphere + point light), **Directional Sun**, and **Hemisphere Fill**. Pressing the active slot again or `0`/`Q` holsters the placement ghost.
+- **3D Spatial Placement & Rotation:** Aim in 3D to float a live preview light ghost, **scroll wheel** to push/pull its distance (`Shift+Scroll` for fine adjustment), press **`R`** to toggle **Rotate Mode** (mouse rotates yaw/pitch, `Shift+Mouse` rolls), and **Left-Click** to confirm placement. Uses the same Minecraft-style movement (`WASD`/Arrows, double-tap `W` sprint, `Space` jump, double-tap `Space` fly).
+- **Live Light Inspector & Config Copy/Paste:** Aim at any placed light and press **`E`** (or Right-Click) to open the docked **Light Inspector** with real-time 3D preview, range sliders paired with scrubbable `ScrubNumberInput` fields, toggles, color/Kelvin presets, and full 3D position/rotation scrubbers. Includes **Copy Config**, **Apply Copied** inside the inspector, and an optional **"Placing: Copied"** toggle in the top-right to apply the copied config automatically to newly placed lights.
+
 ---
 
 ## 4. Planned Studios
-- **Light Studio (`lighting/`):** Configure environment lighting and produce reusable **Light Artifacts** that attach to levels and drive 3D rendering.
 - **Light DAW (`audio/`):** Load sampler instrument files onto a digital MIDI keyboard, noodle around, capture **Lines** (FL Studio-style tracks/patterns), and layer them together (mixing later).
 - **UI Design Studio (`ui/`):** Wireframe and specify game UI/HUD layouts (to be designed in detail later).
 
@@ -127,3 +132,15 @@ This living document captures the user's preferences for **Plannle** — its phi
 ### 2026-12-12 — 2D Tool Hotkeys (`S`, `L`, `P`, `Shift+P`, and `Tab` Selection Cycle)
 - **What changed:** Updated keyboard shortcuts and toolbar tooltips in `FloorPlan2D.tsx`: `S` for Select, `L` for Line, `P` for Pencil, `Shift+P` for Pin POI, and `Tab` to initially switch to Select and cycle through `Select → Square → Lasso → Select`.
 - **Why:** User wanted intuitive, mnemonic single-hand hotkeys with `Tab` dedicated to cycling through the selection tools.
+
+### 2026-12-12 — Default 2D Tool Changed to Select
+- **What changed:** Changed the initial `tool` state in `FloorPlan2D.tsx` from `'line'` to `'select'`.
+- **Why:** User prefers landing in **Select** mode by default rather than immediately drawing walls with the Line tool.
+
+### 2026-12-12 — Sync `Wall W` with Legacy & Default-Thickness Walls
+- **What changed:** Added legacy thickness normalization on level load (`electron/projectStore.ts`) and in `FloorPlan2D.tsx` so walls whose saved `thickness` matches `defaultWallThickness` cleanly inherit `Wall W` (stripping redundant per-wall `thickness`), normalized `Custom Thickness` edits that match `Wall W` back to default inheritance, and added a one-click `Reset` button plus accurate default/shared/mixed display in single and multi-wall inspectors.
+- **Why:** Older levels saved before `WallSegment.thickness` became optional still stored a hardcoded `thickness: 0.25` on every wall, preventing `Wall W` from resizing walls that didn't have a custom thickness override.
+
+### 2026-12-12 — 3D Light Studio with Hotbar, Spatial Placement, Rotation, Live Inspector & Config Copy/Paste
+- **What changed:** Implemented the full **Light Studio** (`shared/types.ts`, `electron/projectStore.ts`, `electron/main.ts`, `electron/preload.ts`, `src/utils/lightPresets.ts`, `src/components/LightStudio3D.tsx`, `src/components/LightInspectorPanel.tsx`, and `src/App.tsx`). Light artifacts save as clean JSON under `lighting/<id>.json`. Inside an artifact, the user stands in a matte neutral-gray 3D room (with look-dev spheres/plinth and room settings), selects from 7 light types in a Minecraft-style bottom hotbar (`1`–`7`: Point, Spot, Mesh Area, Mesh Tube, Mesh Orb, Directional Sun, Hemisphere Fill), scrolls to move the live preview ghost closer/further, presses `R` to freely rotate with the mouse, left-clicks to place, and presses `E` or right-clicks any placed light to open a docked real-time inspector with sliders, scrubbable number inputs, toggles, color presets, and Copy/Apply Config support.
+- **Why:** User wanted Light Studio to live almost entirely in 3D inside a neutral lighting-evaluation room with tactile Minecraft-style hotbar placement, scroll-distance + `R` mouse rotation, and a full live-preview inspector with config copy/paste across lights.

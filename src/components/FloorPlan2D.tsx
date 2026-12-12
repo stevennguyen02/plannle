@@ -191,6 +191,23 @@ function cloneMeta(m: LevelMeta): LevelMeta {
   };
 }
 
+function normalizeMetaThickness(m: LevelMeta): LevelMeta {
+  const defaultThick = m.defaultWallThickness || 0.25;
+  let changed = m.defaultWallThickness !== defaultThick;
+  const walls = m.walls.map((w) => {
+    if (
+      w.thickness !== undefined &&
+      (w.thickness === null || Math.abs(w.thickness - defaultThick) <= 1e-4)
+    ) {
+      changed = true;
+      const { thickness: _unused, ...rest } = w;
+      return rest;
+    }
+    return w;
+  });
+  return changed ? { ...m, defaultWallThickness: defaultThick, walls } : m;
+}
+
 const HEIGHT_DEPTH_STOPS: Array<[number, [number, number, number]]> = [
   [0.0, [28, 58, 138]],   // darker blue (closest to ground)
   [0.22, [37, 99, 235]],  // blue
@@ -248,9 +265,11 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const [tool, setTool] = useState<ToolMode>('line');
+  const [tool, setTool] = useState<ToolMode>('select');
   const [snapEnabled, setSnapEnabled] = useState(true);
-  const [meta, setMeta] = useState<LevelMeta>(level.meta);
+  const [meta, setMeta] = useState<LevelMeta>(() =>
+    normalizeMetaThickness(level.meta),
+  );
 
   // Undo / Redo history stacks
   const [undoStack, setUndoStack] = useState<LevelMeta[]>([]);
@@ -338,7 +357,7 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
   // Reset history & selection only when switching to a different level
   const prevLevelPathRef = useRef(level.relPath);
   useEffect(() => {
-    setMeta(level.meta);
+    setMeta(normalizeMetaThickness(level.meta));
     if (prevLevelPathRef.current !== level.relPath) {
       prevLevelPathRef.current = level.relPath;
       setUndoStack([]);
@@ -803,7 +822,7 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
 
       ctx.save();
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = Math.max(4, meta.defaultWallThickness * zoom);
+      ctx.lineWidth = Math.max(4, (meta.defaultWallThickness || 0.25) * zoom);
       ctx.lineCap = 'round';
       ctx.setLineDash([8, 6]);
       ctx.beginPath();
@@ -832,7 +851,7 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
     if (tool === 'pencil' && pencilPath.length > 1) {
       ctx.save();
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = Math.max(4, meta.defaultWallThickness * zoom);
+      ctx.lineWidth = Math.max(4, (meta.defaultWallThickness || 0.25) * zoom);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -2210,12 +2229,40 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">
-                  Custom Thickness
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] text-zinc-400">
+                    Custom Thickness
+                  </label>
+                  {singleSelectedWall.thickness != null &&
+                    Math.abs(
+                      singleSelectedWall.thickness -
+                        (meta.defaultWallThickness || 0.25),
+                    ) > 1e-4 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          commitMetaWithHistory({
+                            ...meta,
+                            walls: meta.walls.map((w) => {
+                              if (w.id !== singleSelectedWall.id) return w;
+                              const { thickness: _unused, ...rest } = w;
+                              return rest;
+                            }),
+                          });
+                        }}
+                        className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                </div>
                 <ScrubNumberInput
                   value={
-                    singleSelectedWall.thickness !== undefined
+                    singleSelectedWall.thickness != null &&
+                    Math.abs(
+                      singleSelectedWall.thickness -
+                        (meta.defaultWallThickness || 0.25),
+                    ) > 1e-4
                       ? metersToUnit(singleSelectedWall.thickness, activeUnit)
                       : null
                   }
@@ -2237,27 +2284,49 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
                   allowEmpty
                   className="w-full py-1.5 px-3"
                   onChange={(val) => {
-                    const thickness =
+                    const defaultThick = meta.defaultWallThickness || 0.25;
+                    const rawMeters =
                       val !== null
                         ? Math.max(0.05, unitToMeters(val, activeUnit))
+                        : undefined;
+                    const thickness =
+                      rawMeters !== undefined &&
+                      Math.abs(rawMeters - defaultThick) > 1e-4
+                        ? rawMeters
                         : undefined;
                     setMeta((prev) => ({
                       ...prev,
-                      walls: prev.walls.map((w) =>
-                        w.id === singleSelectedWall.id ? { ...w, thickness } : w,
-                      ),
+                      walls: prev.walls.map((w) => {
+                        if (w.id !== singleSelectedWall.id) return w;
+                        if (thickness === undefined) {
+                          const { thickness: _unused, ...rest } = w;
+                          return rest;
+                        }
+                        return { ...w, thickness };
+                      }),
                     }));
                   }}
                   onCommit={(val) => {
-                    const thickness =
+                    const defaultThick = meta.defaultWallThickness || 0.25;
+                    const rawMeters =
                       val !== null
                         ? Math.max(0.05, unitToMeters(val, activeUnit))
                         : undefined;
+                    const thickness =
+                      rawMeters !== undefined &&
+                      Math.abs(rawMeters - defaultThick) > 1e-4
+                        ? rawMeters
+                        : undefined;
                     commitMetaWithHistory({
                       ...meta,
-                      walls: meta.walls.map((w) =>
-                        w.id === singleSelectedWall.id ? { ...w, thickness } : w,
-                      ),
+                      walls: meta.walls.map((w) => {
+                        if (w.id !== singleSelectedWall.id) return w;
+                        if (thickness === undefined) {
+                          const { thickness: _unused, ...rest } = w;
+                          return rest;
+                        }
+                        return { ...w, thickness };
+                      }),
                     });
                   }}
                 />
@@ -2339,50 +2408,116 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
                 </div>
               </div>
 
-              {selectedWallIds.length > 0 && (
+              {selectedWallIds.length > 0 && (() => {
+                const defaultThick = meta.defaultWallThickness || 0.25;
+                const selWallSet = new Set(selectedWallIds);
+                const selWalls = meta.walls.filter((w) => selWallSet.has(w.id));
+                const customThicks = selWalls.map((w) =>
+                  w.thickness != null &&
+                  Math.abs(w.thickness - defaultThick) > 1e-4
+                    ? w.thickness
+                    : null,
+                );
+                const anyCustomThick = customThicks.some((t) => t !== null);
+                const firstThick = customThicks[0] ?? null;
+                const allSameCustomThick =
+                  firstThick !== null &&
+                  customThicks.every(
+                    (t) => t !== null && Math.abs(t - firstThick) <= 1e-4,
+                  );
+                const multiThickPlaceholder = anyCustomThick
+                  ? 'Mixed'
+                  : `Default (${Number(
+                      metersToUnit(defaultThick, activeUnit).toFixed(
+                        unitSpec.decimals,
+                      ),
+                    )})`;
+                return (
                 <>
                   <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">
-                      Set Custom Thickness ({selectedWallIds.length} walls)
-                    </label>
-                    <ScrubNumberInput
-                      value={null}
-                      fallbackValue={metersToUnit(
-                        meta.defaultWallThickness || 0.25,
-                        activeUnit,
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] text-zinc-400">
+                        Set Custom Thickness ({selectedWallIds.length} walls)
+                      </label>
+                      {anyCustomThick && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idSet = new Set(selectedWallIds);
+                            commitMetaWithHistory({
+                              ...meta,
+                              walls: meta.walls.map((w) => {
+                                if (!idSet.has(w.id)) return w;
+                                const { thickness: _unused, ...rest } = w;
+                                return rest;
+                              }),
+                            });
+                          }}
+                          className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+                        >
+                          Reset
+                        </button>
                       )}
+                    </div>
+                    <ScrubNumberInput
+                      value={
+                        allSameCustomThick && firstThick !== null
+                          ? metersToUnit(firstThick, activeUnit)
+                          : null
+                      }
+                      fallbackValue={metersToUnit(defaultThick, activeUnit)}
                       unit={unitSpec.shortLabel}
                       min={metersToUnit(0.05, activeUnit)}
                       max={metersToUnit(3, activeUnit)}
                       step={unitSpec.step * 0.5}
                       decimals={unitSpec.decimals}
-                      placeholder="Mixed / Default"
+                      placeholder={multiThickPlaceholder}
                       allowEmpty
                       className="w-full py-1.5 px-3"
                       onChange={(val) => {
-                        const thickness =
+                        const rawMeters =
                           val !== null
                             ? Math.max(0.05, unitToMeters(val, activeUnit))
+                            : undefined;
+                        const thickness =
+                          rawMeters !== undefined &&
+                          Math.abs(rawMeters - defaultThick) > 1e-4
+                            ? rawMeters
                             : undefined;
                         const idSet = new Set(selectedWallIds);
                         setMeta((prev) => ({
                           ...prev,
-                          walls: prev.walls.map((w) =>
-                            idSet.has(w.id) ? { ...w, thickness } : w,
-                          ),
+                          walls: prev.walls.map((w) => {
+                            if (!idSet.has(w.id)) return w;
+                            if (thickness === undefined) {
+                              const { thickness: _unused, ...rest } = w;
+                              return rest;
+                            }
+                            return { ...w, thickness };
+                          }),
                         }));
                       }}
                       onCommit={(val) => {
-                        const thickness =
+                        const rawMeters =
                           val !== null
                             ? Math.max(0.05, unitToMeters(val, activeUnit))
+                            : undefined;
+                        const thickness =
+                          rawMeters !== undefined &&
+                          Math.abs(rawMeters - defaultThick) > 1e-4
+                            ? rawMeters
                             : undefined;
                         const idSet = new Set(selectedWallIds);
                         commitMetaWithHistory({
                           ...meta,
-                          walls: meta.walls.map((w) =>
-                            idSet.has(w.id) ? { ...w, thickness } : w,
-                          ),
+                          walls: meta.walls.map((w) => {
+                            if (!idSet.has(w.id)) return w;
+                            if (thickness === undefined) {
+                              const { thickness: _unused, ...rest } = w;
+                              return rest;
+                            }
+                            return { ...w, thickness };
+                          }),
                         });
                       }}
                     />
@@ -2432,7 +2567,8 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
                     />
                   </div>
                 </>
-              )}
+                );
+              })()}
 
               <button
                 type="button"

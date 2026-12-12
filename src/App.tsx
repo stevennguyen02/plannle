@@ -22,6 +22,7 @@ import { ProjectLauncher } from './components/ProjectLauncher';
 import { LevelTreeSidebar } from './components/LevelTreeSidebar';
 import { FloorPlan2D } from './components/FloorPlan2D';
 import { Walkthrough3D } from './components/Walkthrough3D';
+import { LightStudio3D } from './components/LightStudio3D';
 import { StudioStub, type StudioTab } from './components/StudioStub';
 
 function findFirstLevel(nodes: LevelTreeNode[]): string | null {
@@ -412,6 +413,8 @@ export default function App() {
               </div>
             )}
           </>
+        ) : studio === 'lighting' ? (
+          <LightStudio3D />
         ) : (
           <StudioStub studio={studio} />
         )}

@@ -41,6 +41,14 @@ const api: PlannleAPI = {
       stickyId,
       filename,
     ),
+
+  listLightArtifacts: () => ipcRenderer.invoke('plannle:listLightArtifacts'),
+  createLightArtifact: (name) =>
+    ipcRenderer.invoke('plannle:createLightArtifact', name),
+  saveLightArtifact: (artifact) =>
+    ipcRenderer.invoke('plannle:saveLightArtifact', artifact),
+  deleteLightArtifact: (artifactId) =>
+    ipcRenderer.invoke('plannle:deleteLightArtifact', artifactId),
 };
 
 contextBridge.exposeInMainWorld('plannle', api);

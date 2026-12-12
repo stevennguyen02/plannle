@@ -89,6 +89,70 @@ export interface LoadedLevel {
   stickies: StickyNoteData[];
 }
 
+export type LightKind =
+  | 'point'
+  | 'spot'
+  | 'area'
+  | 'tube'
+  | 'orb'
+  | 'directional'
+  | 'hemisphere';
+
+export interface LightConfig {
+  enabled: boolean;
+  color: string;
+  /** Secondary ground bounce color (used by hemisphere light) */
+  groundColor: string;
+  intensity: number;
+  /** Falloff distance in meters (0 = infinite; point, spot, orb) */
+  distance: number;
+  /** Physically-based decay exponent (point, spot, orb) */
+  decay: number;
+  /** Spot cone half-angle in degrees */
+  angle: number;
+  /** Spot edge softness 0..1 */
+  penumbra: number;
+  /** Mesh/Area width in meters (area, tube) */
+  width: number;
+  /** Mesh/Area height or tube diameter in meters (area, tube) */
+  height: number;
+  /** Orb radius in meters (orb) */
+  radius: number;
+  /** Visible emissive glow multiplier for mesh lights */
+  emissiveIntensity: number;
+  castShadow: boolean;
+  shadowBias: number;
+  shadowRadius: number;
+  showFixture: boolean;
+}
+
+export interface PlacedLight extends LightConfig {
+  id: string;
+  name: string;
+  kind: LightKind;
+  /** World-space position in meters */
+  position: [number, number, number];
+  /** Euler XYZ rotation in radians */
+  rotation: [number, number, number];
+}
+
+export interface LightRoomSettings {
+  backdropColor: string;
+  ambientIntensity: number;
+  ambientColor: string;
+  exposure: number;
+  showReferenceProps: boolean;
+}
+
+export interface LightArtifact {
+  id: string;
+  name: string;
+  room: LightRoomSettings;
+  lights: PlacedLight[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PlannleAPI {
   getRecentProjects(): Promise<RecentProject[]>;
   createProject(name: string): Promise<ProjectSummary | null>;
@@ -130,6 +194,11 @@ export interface PlannleAPI {
     stickyId: string,
     filename: string,
   ): Promise<StickyNoteData>;
+
+  listLightArtifacts(): Promise<LightArtifact[]>;
+  createLightArtifact(name: string): Promise<LightArtifact>;
+  saveLightArtifact(artifact: LightArtifact): Promise<LightArtifact>;
+  deleteLightArtifact(artifactId: string): Promise<void>;
 }
 
 declare global {
