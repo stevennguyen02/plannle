@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "SF Pro Text", "SF Pro Display", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+  }
+}
+
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.45);
+}
+
+/* Markdown rendered prose */
+.plannle-md {
+  user-select: text;
+  line-height: 1.65;
+  color: #e4e4e7;
+  font-size: 0.92rem;
+}
+
+.plannle-md h1 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  margin-bottom: 0.6rem;
+  color: #fafafa;
+}
+
+.plannle-md h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+  color: #f4f4f5;
+}
+
+.plannle-md h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 0.8rem;
+  margin-bottom: 0.3rem;
+  color: #e4e4e7;
+}
+
+.plannle-md p {
+  margin-bottom: 0.65rem;
+}
+
+.plannle-md ul {
+  list-style: disc;
+  padding-left: 1.35rem;
+  margin-bottom: 0.65rem;
+}
+
+.plannle-md ol {
+  list-style: decimal;
+  padding-left: 1.35rem;
+  margin-bottom: 0.65rem;
+}
+
+.plannle-md li {
+  margin-bottom: 0.25rem;
+}
+
+.plannle-md code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.85em;
+  color: #7dd3fc;
+}
+
+.plannle-md blockquote {
+  border-left: 3px solid #38bdf8;
+  padding-left: 0.85rem;
+  color: #a1a1aa;
+  margin: 0.6rem 0;
+}
