@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type {
+  DawSampleInstrument,
+  DawSampleZone,
   LevelMeta,
   LevelTreeNode,
   LightArtifact,
@@ -11,13 +13,50 @@ import type {
   ProjectMeta,
   ProjectSummary,
   RecentProject,
+  SoundArtifact,
   StickyNoteData,
 } from '../shared/types';
 
 const LEVELS_DIR = 'levels';
 const LIGHTING_DIR = 'lighting';
+const AUDIO_DIR = 'audio';
+const AUDIO_SAMPLES_DIR = 'samples';
 const POIS_DIR = 'pois';
 const STICKIES_DIR = 'stickies';
+
+const NOTE_NAME_OFFSETS: Record<string, number> = {
+  C: 0,
+  'C#': 1,
+  DB: 1,
+  D: 2,
+  'D#': 3,
+  EB: 3,
+  E: 4,
+  F: 5,
+  'F#': 6,
+  GB: 6,
+  G: 7,
+  'G#': 8,
+  AB: 8,
+  A: 9,
+  'A#': 10,
+  BB: 10,
+  B: 11,
+};
+
+function parseMidiNote(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  const num = Number(trimmed);
+  if (Number.isFinite(num)) return Math.max(0, Math.min(127, Math.round(num)));
+  const match = /^([A-Ga-g])([#bB]?)(-?\d+)$/.exec(trimmed);
+  if (!match) return fallback;
+  const letter = (match[1] + match[2]).toUpperCase();
+  const octave = Number(match[3]);
+  const semi = NOTE_NAME_OFFSETS[letter];
+  if (semi === undefined || !Number.isFinite(octave)) return fallback;
+  return Math.max(0, Math.min(127, (octave + 1) * 12 + semi));
+}
 
 function sanitizeFolderName(name: string): string {
   const cleaned = name
@@ -40,6 +79,14 @@ function makeAssetUrl(relPathFromProjectRoot: string): string {
   return `plannle-asset://project/${encoded}`;
 }
 
+function makeLibraryAssetUrl(relPathFromLibraryRoot: string): string {
+  const encoded = relPathFromLibraryRoot
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `plannle-asset://library/${encoded}`;
+}
+
 async function readJson<T>(filePath: string): Promise<T | null> {
   try {
     const raw = await fs.readFile(filePath, 'utf-8');
@@ -57,9 +104,28 @@ async function writeJson(filePath: string, data: unknown): Promise<void> {
 export class ProjectStore {
   private currentRoot: string | null = null;
   private recentFile: string;
+  private sampleLibraryDir: string;
+  private sampleLibraryIndexFile: string;
 
   constructor(userDataDir: string) {
     this.recentFile = path.join(userDataDir, 'recent-projects.json');
+    this.sampleLibraryDir = path.join(userDataDir, 'sample-library');
+    this.sampleLibraryIndexFile = path.join(
+      this.sampleLibraryDir,
+      'index.json',
+    );
+  }
+
+  resolveSampleLibraryPath(...segments: string[]): string {
+    const target = path.resolve(this.sampleLibraryDir, ...segments);
+    const rootResolved = path.resolve(this.sampleLibraryDir);
+    if (
+      target !== rootResolved &&
+      !target.startsWith(rootResolved + path.sep)
+    ) {
+      throw new Error('Path escapes the Plannle sample library.');
+    }
+    return target;
   }
 
   getRootPath(): string | null {
@@ -705,12 +771,14 @@ export class ProjectStore {
       if (data && data.id) {
         artifacts.push({
           ...data,
+          levelRelPath: data.levelRelPath ?? null,
           room: {
             backdropColor: data.room?.backdropColor ?? '#7a7a7e',
             ambientIntensity: data.room?.ambientIntensity ?? 0.14,
             ambientColor: data.room?.ambientColor ?? '#ffffff',
             exposure: data.room?.exposure ?? 1.0,
             showReferenceProps: data.room?.showReferenceProps ?? true,
+            showCeiling: data.room?.showCeiling ?? true,
           },
           lights: Array.isArray(data.lights) ? data.lights : [],
         });
@@ -737,12 +805,14 @@ export class ProjectStore {
     const artifact: LightArtifact = {
       id,
       name: trimmed,
+      levelRelPath: null,
       room: {
         backdropColor: '#7a7a7e',
         ambientIntensity: 0.14,
         ambientColor: '#ffffff',
         exposure: 1.0,
         showReferenceProps: true,
+        showCeiling: true,
       },
       lights: [],
       createdAt: now,
@@ -769,5 +839,359 @@ export class ProjectStore {
     const safeId = sanitizeFolderName(artifactId);
     const filePath = this.resolveProjectPath(LIGHTING_DIR, `${safeId}.json`);
     await fs.rm(filePath, { force: true });
+  }
+
+  private hydrateInstrumentUrls(
+    inst: DawSampleInstrument,
+  ): DawSampleInstrument {
+    const isLibrary = inst.source === 'library';
+    return {
+      ...inst,
+      zones: (inst.zones ?? []).map((z) => ({
+        ...z,
+        url: isLibrary
+          ? makeLibraryAssetUrl(`${inst.id}/${z.filename}`)
+          : makeAssetUrl(
+              `${AUDIO_DIR}/${AUDIO_SAMPLES_DIR}/${inst.id}/${z.filename}`,
+            ),
+      })),
+    };
+  }
+
+  private hydrateSoundArtifactUrls(artifact: SoundArtifact): SoundArtifact {
+    return {
+      ...artifact,
+      bpm: artifact.bpm || 120,
+      tracks: (artifact.tracks ?? []).map((track) => ({
+        ...track,
+        lines: (track.lines ?? []).map((line) => ({
+          ...line,
+          instrument: line.instrument
+            ? this.hydrateInstrumentUrls(line.instrument)
+            : null,
+          drumKit: line.drumKit
+            ? this.hydrateInstrumentUrls(line.drumKit)
+            : null,
+          drumPads: line.drumPads
+            ? line.drumPads.map((pad) => ({
+                ...pad,
+                sample: pad.sample
+                  ? this.hydrateInstrumentUrls(pad.sample)
+                  : null,
+              }))
+            : undefined,
+          segments: (line.segments ?? []).map((seg) => ({
+            ...seg,
+            instrument: seg.instrument
+              ? this.hydrateInstrumentUrls(seg.instrument)
+              : seg.instrument,
+            drumPads: seg.drumPads
+              ? seg.drumPads.map((pad) => ({
+                  ...pad,
+                  sample: pad.sample
+                    ? this.hydrateInstrumentUrls(pad.sample)
+                    : null,
+                }))
+              : undefined,
+          })),
+        })),
+      })),
+    };
+  }
+
+  async listSoundArtifacts(): Promise<SoundArtifact[]> {
+    const audioDir = this.resolveProjectPath(AUDIO_DIR);
+    await fs.mkdir(audioDir, { recursive: true });
+    const entries = await fs.readdir(audioDir, { withFileTypes: true });
+    const artifacts: SoundArtifact[] = [];
+
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const data = await readJson<SoundArtifact>(
+        path.join(audioDir, entry.name),
+      );
+      if (data && data.id) {
+        artifacts.push(this.hydrateSoundArtifactUrls(data));
+      }
+    }
+
+    artifacts.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return artifacts;
+  }
+
+  async createSoundArtifact(name: string): Promise<SoundArtifact> {
+    const audioDir = this.resolveProjectPath(AUDIO_DIR);
+    await fs.mkdir(audioDir, { recursive: true });
+
+    const trimmed = name.trim() || 'Sound 1';
+    const baseSlug = sanitizeFolderName(trimmed).toLowerCase();
+    let id = baseSlug;
+    let counter = 2;
+    while (existsSync(path.join(audioDir, `${id}.json`))) {
+      id = `${baseSlug}-${counter++}`;
+    }
+
+    const now = new Date().toISOString();
+    const artifact: SoundArtifact = {
+      id,
+      name: trimmed,
+      bpm: 120,
+      tracks: [
+        {
+          id: `track-${Date.now().toString(36)}`,
+          name: 'Track 1',
+          muted: false,
+          volume: 1,
+          lines: [],
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await writeJson(path.join(audioDir, `${id}.json`), artifact);
+    return artifact;
+  }
+
+  async saveSoundArtifact(artifact: SoundArtifact): Promise<SoundArtifact> {
+    const safeId = sanitizeFolderName(artifact.id);
+    const filePath = this.resolveProjectPath(AUDIO_DIR, `${safeId}.json`);
+    const updated: SoundArtifact = {
+      ...artifact,
+      id: safeId,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeJson(filePath, updated);
+    return this.hydrateSoundArtifactUrls(updated);
+  }
+
+  async deleteSoundArtifact(artifactId: string): Promise<void> {
+    const safeId = sanitizeFolderName(artifactId);
+    const filePath = this.resolveProjectPath(AUDIO_DIR, `${safeId}.json`);
+    await fs.rm(filePath, { force: true });
+  }
+
+  async listSampleLibrary(): Promise<DawSampleInstrument[]> {
+    await fs.mkdir(this.sampleLibraryDir, { recursive: true });
+    const list =
+      (await readJson<DawSampleInstrument[]>(this.sampleLibraryIndexFile)) ?? [];
+    return list
+      .filter((inst) => inst && inst.id && Array.isArray(inst.zones))
+      .map((inst) => this.hydrateInstrumentUrls({ ...inst, source: 'library' }));
+  }
+
+  async deleteSampleFromLibrary(instrumentId: string): Promise<void> {
+    const safeId = sanitizeFolderName(instrumentId);
+    const existing = await this.listSampleLibrary();
+    const updated = existing.filter((i) => i.id !== safeId);
+    await writeJson(this.sampleLibraryIndexFile, updated);
+    await fs.rm(this.resolveSampleLibraryPath(safeId), {
+      recursive: true,
+      force: true,
+    });
+  }
+
+  async uploadSampleToLibrary(
+    sourcePath: string,
+  ): Promise<DawSampleInstrument> {
+    await fs.mkdir(this.sampleLibraryDir, { recursive: true });
+    const ext = path.extname(sourcePath).toLowerCase();
+    const baseName = path.basename(sourcePath, ext);
+    const instrumentId = `${sanitizeFolderName(baseName).toLowerCase()}-${Date.now().toString(36)}`;
+    const destDir = this.resolveSampleLibraryPath(instrumentId);
+    await fs.mkdir(destDir, { recursive: true });
+
+    let instrument: DawSampleInstrument;
+
+    if (ext === '.sfz') {
+      const raw = await fs.readFile(sourcePath, 'utf-8');
+      const sfzDir = path.dirname(sourcePath);
+      // Strip // comments and expand #define $var value macros
+      let cleaned = raw.replace(/\/\/[^\r\n]*/g, '');
+      const defines = new Map<string, string>();
+      cleaned = cleaned.replace(
+        /^\s*#define\s+(\$[A-Za-z0-9_]+)\s+([^\r\n]+)/gm,
+        (_m, key: string, val: string) => {
+          defines.set(key, val.trim());
+          return '';
+        },
+      );
+      if (defines.size > 0) {
+        // Sort longest keys first so $var10 replaces before $var1
+        const sortedDefs = Array.from(defines.entries()).sort(
+          (a, b) => b[0].length - a[0].length,
+        );
+        for (const [k, v] of sortedDefs) {
+          cleaned = cleaned.split(k).join(v);
+        }
+      }
+
+      const sectionRegex = /<(control|global|group|region|curve)>([^<]*)/gi;
+      const copiedMap = new Map<string, string>();
+      const zones: DawSampleZone[] = [];
+
+      let defaultPath = '';
+      let globalOps: Record<string, string> = {};
+      let groupOps: Record<string, string> = {};
+
+      const parseOpcodes = (body: string): Record<string, string> => {
+        const ops: Record<string, string> = {};
+        const lines = body.split(/\r?\n/);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const sampleMatch = /(?:^|\s)sample=([^\r\n]+)$/i.exec(trimmed);
+          let rest = trimmed;
+          if (sampleMatch) {
+            const rawSample = sampleMatch[1].trim();
+            const nextOpIdx = rawSample.search(/\s+[a-z_0-9]+=/i);
+            if (nextOpIdx > 0) {
+              ops.sample = rawSample.slice(0, nextOpIdx).trim();
+              rest =
+                trimmed.slice(0, sampleMatch.index) +
+                ' ' +
+                rawSample.slice(nextOpIdx);
+            } else {
+              ops.sample = rawSample;
+              rest = trimmed.slice(0, sampleMatch.index);
+            }
+          }
+          const defPathMatch = /(?:^|\s)default_path=([^\r\n]+)$/i.exec(rest);
+          if (defPathMatch) {
+            ops.default_path = defPathMatch[1].trim();
+            rest = rest.slice(0, defPathMatch.index);
+          }
+          const opRegex = /([a-z_0-9]+)=([^\s]+)/gi;
+          let m: RegExpExecArray | null;
+          while ((m = opRegex.exec(rest)) !== null) {
+            ops[m[1].toLowerCase()] = m[2];
+          }
+        }
+        return ops;
+      };
+
+      const numOp = (val: string | undefined): number | undefined => {
+        if (val === undefined) return undefined;
+        const n = Number(val);
+        return Number.isFinite(n) ? n : undefined;
+      };
+
+      let secMatch: RegExpExecArray | null;
+      while ((secMatch = sectionRegex.exec(cleaned)) !== null) {
+        const kind = secMatch[1].toLowerCase();
+        const ops = parseOpcodes(secMatch[2]);
+        if (kind === 'control') {
+          if (ops.default_path) defaultPath = ops.default_path;
+        } else if (kind === 'global') {
+          globalOps = { ...globalOps, ...ops };
+        } else if (kind === 'group') {
+          groupOps = { ...ops };
+        } else if (kind === 'region') {
+          const merged = { ...globalOps, ...groupOps, ...ops };
+          // Skip release/key-off noise regions so they never trigger on key press
+          if (
+            merged.trigger &&
+            merged.trigger.toLowerCase() === 'release'
+          ) {
+            continue;
+          }
+          if (!merged.sample) continue;
+          const relSample = (defaultPath + merged.sample).replace(/\\/g, '/');
+          const absSamplePath = path.resolve(sfzDir, relSample);
+          if (!existsSync(absSamplePath)) continue;
+
+          let destFilename = copiedMap.get(absSamplePath);
+          if (!destFilename) {
+            const sampleExt = path.extname(absSamplePath) || '.wav';
+            const sampleBase = sanitizeFolderName(
+              path.basename(absSamplePath, sampleExt),
+            );
+            destFilename = `${sampleBase}${sampleExt}`;
+            let counter = 1;
+            while (existsSync(path.join(destDir, destFilename))) {
+              destFilename = `${sampleBase}-${counter++}${sampleExt}`;
+            }
+            await fs.copyFile(absSamplePath, path.join(destDir, destFilename));
+            copiedMap.set(absSamplePath, destFilename);
+          }
+
+          const keyFallback = merged.key
+            ? parseMidiNote(merged.key, 60)
+            : undefined;
+          const rootNote = parseMidiNote(
+            merged.pitch_keycenter,
+            keyFallback ?? 60,
+          );
+          const loNote = parseMidiNote(merged.lokey, keyFallback ?? 0);
+          const hiNote = parseMidiNote(merged.hikey, keyFallback ?? 127);
+          const loVel = numOp(merged.lovel);
+          const hiVel = numOp(merged.hivel);
+          const tune = numOp(merged.tune);
+          const offset = numOp(merged.offset);
+          const cutoff = numOp(merged.cutoff);
+          const cutoffVel = numOp(merged.cutoff_oncc131);
+          const rawPan = numOp(merged.pan);
+          const releaseSec = numOp(merged.ampeg_release);
+          const oneShot = merged.loop_mode?.toLowerCase() === 'one_shot';
+
+          zones.push({
+            filename: destFilename,
+            url: makeLibraryAssetUrl(`${instrumentId}/${destFilename}`),
+            rootNote,
+            loNote,
+            hiNote,
+            ...(loVel !== undefined ? { loVel } : {}),
+            ...(hiVel !== undefined ? { hiVel } : {}),
+            ...(tune !== undefined ? { tune } : {}),
+            ...(offset !== undefined ? { offset } : {}),
+            ...(cutoff !== undefined ? { cutoff } : {}),
+            ...(cutoffVel !== undefined ? { cutoffVel } : {}),
+            ...(rawPan !== undefined
+              ? { pan: Math.max(-1, Math.min(1, rawPan / 100)) }
+              : {}),
+            ...(releaseSec !== undefined ? { releaseSec } : {}),
+            ...(oneShot ? { oneShot: true } : {}),
+          });
+        }
+      }
+
+      if (zones.length === 0) {
+        await fs.rm(destDir, { recursive: true, force: true });
+        throw new Error(
+          'No playable <region> sample files were found in that .sfz file.',
+        );
+      }
+
+      instrument = {
+        id: instrumentId,
+        name: baseName,
+        format: 'sfz',
+        source: 'library',
+        zones,
+      };
+    } else {
+      const destFilename = `${sanitizeFolderName(baseName)}${ext || '.wav'}`;
+      await fs.copyFile(sourcePath, path.join(destDir, destFilename));
+
+      instrument = {
+        id: instrumentId,
+        name: baseName,
+        format: 'single',
+        source: 'library',
+        zones: [
+          {
+            filename: destFilename,
+            url: makeLibraryAssetUrl(`${instrumentId}/${destFilename}`),
+            rootNote: 60,
+            loNote: 0,
+            hiNote: 127,
+          },
+        ],
+      };
+    }
+
+    const existing = await this.listSampleLibrary();
+    await writeJson(this.sampleLibraryIndexFile, [...existing, instrument]);
+    return instrument;
   }
 }

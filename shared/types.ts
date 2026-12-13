@@ -142,13 +142,165 @@ export interface LightRoomSettings {
   ambientColor: string;
   exposure: number;
   showReferenceProps: boolean;
+  /** When a level is loaded as the backdrop, optionally enclose it with a neutral ceiling */
+  showCeiling?: boolean;
 }
 
 export interface LightArtifact {
   id: string;
   name: string;
+  /** Optional level relPath (from levels/) loaded as a neutral-material 3D backdrop */
+  levelRelPath?: string | null;
   room: LightRoomSettings;
   lights: PlacedLight[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DawSampleZone {
+  /** Filename inside <project>/audio/samples/<instrumentId>/ or library */
+  filename: string;
+  /** Resolved plannle-asset:// URL */
+  url: string;
+  /** MIDI note number (e.g., 60 = C4) */
+  rootNote: number;
+  loNote: number;
+  hiNote: number;
+  /** Velocity range 0..127 (default 0..127) */
+  loVel?: number;
+  hiVel?: number;
+  /** Fine tuning in cents */
+  tune?: number;
+  /** Sample start offset in sample frames (skips leading recording clicks) */
+  offset?: number;
+  /** Base lowpass filter cutoff in Hz */
+  cutoff?: number;
+  /** Additional lowpass cutoff modulation in Hz at max velocity */
+  cutoffVel?: number;
+  /** Per-zone stereo pan (-1..1) */
+  pan?: number;
+  /** Release envelope time in seconds */
+  releaseSec?: number;
+  /** Whether sample rings out as one-shot (e.g. upper piano strings) */
+  oneShot?: boolean;
+}
+
+export interface DawSampleInstrument {
+  id: string;
+  name: string;
+  /** 'single' for one audio file pitch-shifted chromatically, 'sfz' for universal SFZ multi-sample */
+  format: 'single' | 'sfz';
+  /** Where the sample files live ('library' = app-wide local library, 'project' = legacy project-local) */
+  source?: 'library' | 'project';
+  zones: DawSampleZone[];
+}
+
+export interface DawMixSettings {
+  /** Linear gain multiplier (0..1.5, default 1.0 = 100%) */
+  volume: number;
+  /** Stereo pan (-1 = full left, 0 = center, +1 = full right) */
+  pan: number;
+}
+
+export interface DawNoteEvent {
+  id: string;
+  /** MIDI note number (e.g., 60 = C4) */
+  midi: number;
+  /** Start time in seconds relative to the segment start */
+  startSec: number;
+  /** Duration in seconds */
+  durationSec: number;
+  /** Velocity 0..1 */
+  velocity: number;
+  /** Note-level mix override */
+  mix?: DawMixSettings;
+}
+
+export interface DawSegment {
+  id: string;
+  name: string;
+  /** Start offset in seconds within the line timeline */
+  startSec: number;
+  /** Total duration of the segment in seconds */
+  durationSec: number;
+  /** Vertical layer lane index (0 = top lane; segments on different lanes layer simultaneously) */
+  lane: number;
+  color: string;
+  /** Mode active when this segment was recorded ('piano' | 'drums') */
+  mode?: DawLineMode;
+  /** Instrument/kit snapshot active when this segment was recorded */
+  instrument?: DawSampleInstrument | null;
+  /** Per-pad snapshot when recorded in drums mode */
+  drumPads?: DawDrumPad[];
+  notes: DawNoteEvent[];
+}
+
+export interface DawKeyGuide {
+  /** Pitch class 0..11 (0 = C, 1 = C#, ..., 11 = B) */
+  root: number;
+  scale:
+    | 'major'
+    | 'minor'
+    | 'dorian'
+    | 'mixolydian'
+    | 'pentatonic_maj'
+    | 'pentatonic_min'
+    | 'harmonic_min';
+}
+
+export type DawLineMode = 'piano' | 'drums';
+
+export interface DawDrumPad {
+  /** MIDI note mapped to this pad (36..51 for standard 4x4 MPC/GM pads) */
+  midi: number;
+  name: string;
+  /** Optional individual one-shot sample assigned from the Sample Library */
+  sample: DawSampleInstrument | null;
+  /** Optional choke group ID (e.g. 'hat' so Closed Hat cuts off Open Hat) */
+  chokeGroup?: string | null;
+  /** Optional per-pad mix override */
+  mix?: DawMixSettings;
+}
+
+export interface DawLine {
+  id: string;
+  name: string;
+  /** 'piano' (default) or 'drums' (4x4 drum machine) */
+  mode?: DawLineMode;
+  /** Optional start offset in seconds on the track arrangement */
+  startSec: number;
+  /** Loaded piano sampler instrument (null = built-in synth piano) */
+  instrument: DawSampleInstrument | null;
+  /** Loaded whole-kit SFZ for Drums mode (null = built-in synthesized drum kit) */
+  drumKit?: DawSampleInstrument | null;
+  /** Per-pad overrides for 4x4 Drum Machine mode */
+  drumPads?: DawDrumPad[];
+  /** Optional musical key/scale highlight guide in Piano View */
+  keyGuide?: DawKeyGuide | null;
+  /** Line-level mix settings */
+  mix?: DawMixSettings;
+  /** Per-layer mix settings keyed by lane index ("0", "1", ...) */
+  layerMix?: Record<string, DawMixSettings>;
+  segments: DawSegment[];
+}
+
+export interface DawTrack {
+  id: string;
+  name: string;
+  muted: boolean;
+  volume: number;
+  /** Track-level mix settings */
+  mix?: DawMixSettings;
+  lines: DawLine[];
+}
+
+export interface SoundArtifact {
+  id: string;
+  name: string;
+  bpm: number;
+  /** Sound-level master mix settings */
+  mix?: DawMixSettings;
+  tracks: DawTrack[];
   createdAt: string;
   updatedAt: string;
 }
@@ -199,6 +351,15 @@ export interface PlannleAPI {
   createLightArtifact(name: string): Promise<LightArtifact>;
   saveLightArtifact(artifact: LightArtifact): Promise<LightArtifact>;
   deleteLightArtifact(artifactId: string): Promise<void>;
+
+  listSoundArtifacts(): Promise<SoundArtifact[]>;
+  createSoundArtifact(name: string): Promise<SoundArtifact>;
+  saveSoundArtifact(artifact: SoundArtifact): Promise<SoundArtifact>;
+  deleteSoundArtifact(artifactId: string): Promise<void>;
+
+  listSampleLibrary(): Promise<DawSampleInstrument[]>;
+  uploadSamplesToLibrary(): Promise<DawSampleInstrument[]>;
+  deleteSampleFromLibrary(instrumentId: string): Promise<void>;
 }
 
 declare global {

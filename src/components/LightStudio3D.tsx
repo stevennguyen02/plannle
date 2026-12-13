@@ -15,12 +15,16 @@ import {
   Trash2,
   ClipboardCheck,
   Rotate3D,
+  Layers,
+  Box,
 } from 'lucide-react';
 import type {
+  LevelTreeNode,
   LightArtifact,
   LightConfig,
   LightKind,
   LightRoomSettings,
+  LoadedLevel,
   PlacedLight,
 } from '../../shared/types';
 import {
@@ -442,15 +446,47 @@ function buildLightGroup(light: PlacedLight, isGhost = false): THREE.Group {
   return group;
 }
 
-export const LightStudio3D: React.FC = () => {
+interface FlatLevelOption {
+  relPath: string;
+  label: string;
+}
+
+function flattenLevelTree(
+  nodes: LevelTreeNode[],
+  prefix = '',
+): FlatLevelOption[] {
+  const out: FlatLevelOption[] = [];
+  for (const n of nodes) {
+    const label = prefix ? `${prefix} / ${n.name}` : n.name;
+    if (n.hasLevelData) {
+      out.push({ relPath: n.relPath, label });
+    }
+    if (n.children.length > 0) {
+      out.push(...flattenLevelTree(n.children, label));
+    }
+  }
+  return out;
+}
+
+interface LightStudio3DProps {
+  levelTree: LevelTreeNode[];
+}
+
+export const LightStudio3D: React.FC<LightStudio3DProps> = ({ levelTree }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const roomMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const levelMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const roomBoxRef = useRef<THREE.Mesh | null>(null);
+  const levelBackdropGroupRef = useRef<THREE.Group | null>(null);
   const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
   const refPropsGroupRef = useRef<THREE.Group | null>(null);
   const lightsGroupRef = useRef<THREE.Group | null>(null);
   const ghostGroupRef = useRef<THREE.Group | null>(null);
+  const pendingPlayerTeleportRef = useRef<THREE.Vector3 | null>(null);
+
+  const flatLevels = flattenLevelTree(levelTree);
 
   // Light Artifact management
   const [artifacts, setArtifacts] = useState<LightArtifact[]>([]);
@@ -458,8 +494,10 @@ export const LightStudio3D: React.FC = () => {
     null,
   );
   const [artifactMenuOpen, setArtifactMenuOpen] = useState(false);
+  const [levelMenuOpen, setLevelMenuOpen] = useState(false);
   const [newArtifactName, setNewArtifactName] = useState('');
   const [creatingNew, setCreatingNew] = useState(false);
+  const [backdropLevel, setBackdropLevel] = useState<LoadedLevel | null>(null);
 
   // Hotbar & placement state
   const [activeKind, setActiveKind] = useState<LightKind | null>('point');
@@ -503,6 +541,8 @@ export const LightStudio3D: React.FC = () => {
   copiedConfigRef.current = copiedConfig;
   const useCopiedOnPlaceRef = useRef(useCopiedOnPlace);
   useCopiedOnPlaceRef.current = useCopiedOnPlace;
+  const backdropLevelRef = useRef<LoadedLevel | null>(backdropLevel);
+  backdropLevelRef.current = backdropLevel;
 
   // Ghost live transform refs
   const ghostPosRef = useRef(new THREE.Vector3(0, 2.2, -2));
@@ -664,12 +704,145 @@ export const LightStudio3D: React.FC = () => {
     rebuildGhost();
   }, [activeKind, copiedConfig, useCopiedOnPlace, rebuildGhost]);
 
+  // Load linked level whenever activeArtifact.levelRelPath changes
+  useEffect(() => {
+    const relPath = activeArtifact?.levelRelPath ?? null;
+    if (!relPath) {
+      setBackdropLevel(null);
+      pendingPlayerTeleportRef.current = new THREE.Vector3(0, 1.68, 4.6);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const loaded = await window.plannle.loadLevel(relPath);
+        if (cancelled) return;
+        setBackdropLevel(loaded);
+        if (loaded.meta.spawnPoint) {
+          pendingPlayerTeleportRef.current = new THREE.Vector3(
+            loaded.meta.spawnPoint.x,
+            1.68,
+            loaded.meta.spawnPoint.z,
+          );
+        } else if (loaded.meta.walls.length > 0) {
+          let minX = Infinity;
+          let maxX = -Infinity;
+          let minZ = Infinity;
+          let maxZ = -Infinity;
+          for (const w of loaded.meta.walls) {
+            minX = Math.min(minX, w.x1, w.x2);
+            maxX = Math.max(maxX, w.x1, w.x2);
+            minZ = Math.min(minZ, w.z1, w.z2);
+            maxZ = Math.max(maxZ, w.z1, w.z2);
+          }
+          pendingPlayerTeleportRef.current = new THREE.Vector3(
+            (minX + maxX) / 2,
+            1.68,
+            (minZ + maxZ) / 2,
+          );
+        } else {
+          pendingPlayerTeleportRef.current = new THREE.Vector3(0, 1.68, 4.6);
+        }
+      } catch {
+        if (!cancelled) setBackdropLevel(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeArtifact?.id, activeArtifact?.levelRelPath]);
+
+  // Rebuild neutral-material level backdrop geometry whenever backdropLevel or showCeiling changes
+  const rebuildLevelBackdrop = useCallback(() => {
+    const group = levelBackdropGroupRef.current;
+    const roomBox = roomBoxRef.current;
+    const levelMat = levelMatRef.current;
+    if (!group || !roomBox || !levelMat) return;
+
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      // Dispose only per-mesh geometries (levelMat is shared)
+      child.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+      });
+    }
+
+    const lvl = backdropLevelRef.current;
+    if (!lvl) {
+      roomBox.visible = true;
+      return;
+    }
+
+    roomBox.visible = false;
+
+    // Neutral matte studio floor
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), levelMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    group.add(floor);
+
+    // Level walls rendered with the exact same neutral matte lighting material
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const defaultH = lvl.meta.wallHeight || 3.4;
+    const defaultT = lvl.meta.defaultWallThickness || 0.25;
+
+    for (const w of lvl.meta.walls) {
+      minX = Math.min(minX, w.x1, w.x2);
+      maxX = Math.max(maxX, w.x1, w.x2);
+      minZ = Math.min(minZ, w.z1, w.z2);
+      maxZ = Math.max(maxZ, w.z1, w.z2);
+
+      const dx = w.x2 - w.x1;
+      const dz = w.z2 - w.z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.05) continue;
+
+      const h = w.height ?? defaultH;
+      const thick = w.thickness ?? defaultT;
+      const geo = new THREE.BoxGeometry(len, h, thick);
+      const mesh = new THREE.Mesh(geo, levelMat);
+      mesh.position.set((w.x1 + w.x2) / 2, h / 2, (w.z1 + w.z2) / 2);
+      mesh.rotation.y = -Math.atan2(dz, dx);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+
+    // Optional neutral matte ceiling matching the level's default wall height
+    const showCeiling = activeArtifactRef.current?.room.showCeiling !== false;
+    if (showCeiling) {
+      const pad = 1.5;
+      const cx = Number.isFinite(minX) ? (minX + maxX) / 2 : 0;
+      const cz = Number.isFinite(minZ) ? (minZ + maxZ) / 2 : 0;
+      const cw = Number.isFinite(minX) ? Math.max(12, maxX - minX + pad * 2) : 20;
+      const cd = Number.isFinite(minZ) ? Math.max(12, maxZ - minZ + pad * 2) : 20;
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(cw, cd), levelMat);
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.set(cx, defaultH, cz);
+      ceiling.castShadow = true;
+      ceiling.receiveShadow = true;
+      group.add(ceiling);
+    }
+  }, []);
+
+  useEffect(() => {
+    rebuildLevelBackdrop();
+  }, [backdropLevel, activeArtifact?.room.showCeiling, rebuildLevelBackdrop]);
+
   // Sync Room settings (backdrop color, ambient fill, exposure, reference props)
   useEffect(() => {
     const room = activeArtifact?.room;
     if (!room) return;
     if (roomMatRef.current) {
       roomMatRef.current.color.set(room.backdropColor || '#7a7a7e');
+    }
+    if (levelMatRef.current) {
+      levelMatRef.current.color.set(room.backdropColor || '#7a7a7e');
     }
     if (ambientLightRef.current) {
       ambientLightRef.current.color.set(room.ambientColor || '#ffffff');
@@ -737,6 +910,23 @@ export const LightStudio3D: React.FC = () => {
     roomBox.position.set(0, ROOM_H / 2, 0);
     roomBox.receiveShadow = true;
     scene.add(roomBox);
+    roomBoxRef.current = roomBox;
+
+    // Shared neutral matte material for loaded Level geometry (FrontSide/DoubleSide)
+    const levelMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(
+        activeArtifactRef.current?.room.backdropColor ?? '#7a7a7e',
+      ),
+      roughness: 0.86,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    levelMatRef.current = levelMat;
+
+    const levelBackdropGroup = new THREE.Group();
+    scene.add(levelBackdropGroup);
+    levelBackdropGroupRef.current = levelBackdropGroup;
+    rebuildLevelBackdrop();
 
     // Subtle studio floor grid lines for spatial scale
     const grid = new THREE.GridHelper(
@@ -883,10 +1073,12 @@ export const LightStudio3D: React.FC = () => {
       if (document.pointerLockElement !== renderer.domElement) return;
       if (!activeKindRef.current) return;
       e.preventDefault();
-      const step = e.shiftKey ? 0.15 : 0.42;
+      // Continuous delta scaling works smoothly for both macOS trackpad two-finger scroll and mouse wheels
+      const scale = e.shiftKey ? 0.0025 : 0.008;
+      const delta = Math.max(-0.55, Math.min(0.55, -e.deltaY * scale));
       const next = Math.max(
         1.2,
-        Math.min(13.5, placeDistRef.current - Math.sign(e.deltaY) * step),
+        Math.min(13.5, placeDistRef.current + delta),
       );
       placeDistRef.current = next;
       setPlaceDist(Number(next.toFixed(2)));
@@ -970,27 +1162,128 @@ export const LightStudio3D: React.FC = () => {
       }
     };
 
+    const requestLock = () => {
+      if (inspectedLightIdRef.current || roomPanelOpenRef.current) return;
+      try {
+        const res = renderer.domElement.requestPointerLock?.() as
+          | Promise<void>
+          | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {});
+        }
+      } catch {
+        // ignore pointer lock rejections
+      }
+    };
+
     const handleMouseDown = (e: MouseEvent) => {
       if (inspectedLightIdRef.current || roomPanelOpenRef.current) return;
 
       if (document.pointerLockElement !== renderer.domElement) {
-        if (e.button === 0) {
-          renderer.domElement.requestPointerLock?.();
-        }
         return;
       }
 
-      if (e.button === 0) {
+      if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+        if (aimedLightRef.current) {
+          openInspectorRef.current(aimedLightRef.current.id);
+        }
+      } else if (e.button === 0) {
         if (activeKindRef.current) {
           confirmPlacementRef.current();
         } else if (aimedLightRef.current) {
           openInspectorRef.current(aimedLightRef.current.id);
         }
-      } else if (e.button === 2) {
-        if (aimedLightRef.current) {
+      }
+    };
+
+    const handleCanvasClick = () => {
+      if (inspectedLightIdRef.current || roomPanelOpenRef.current) return;
+      if (document.pointerLockElement !== renderer.domElement) {
+        requestLock();
+      }
+    };
+
+    // Touch support (1-finger drag to look/rotate, tap to place/inspect, 2-finger drag to adjust distance)
+    let touchLast: { x: number; y: number } | null = null;
+    let touchStartPt: { x: number; y: number } | null = null;
+    let touchMoved = false;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (inspectedLightIdRef.current || roomPanelOpenRef.current) return;
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        touchLast = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        touchStartPt = { ...touchLast };
+        touchMoved = false;
+      } else if (e.touches.length === 2) {
+        touchLast = {
+          x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+          y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+        };
+        touchMoved = true;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (
+        inspectedLightIdRef.current ||
+        roomPanelOpenRef.current ||
+        !touchLast
+      )
+        return;
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        const x = e.touches[0].clientX;
+        const y = e.touches[0].clientY;
+        const dx = x - touchLast.x;
+        const dy = y - touchLast.y;
+        touchLast = { x, y };
+        if (
+          touchStartPt &&
+          Math.hypot(x - touchStartPt.x, y - touchStartPt.y) > 8
+        ) {
+          touchMoved = true;
+        }
+        if (rotateModeRef.current && activeKindRef.current) {
+          ghostRotRef.current.y -= dx * 0.008;
+          ghostRotRef.current.x -= dy * 0.008;
+        } else {
+          yaw -= dx * 0.004;
+          pitch = Math.max(
+            -Math.PI / 2 + 0.04,
+            Math.min(Math.PI / 2 - 0.04, pitch - dy * 0.004),
+          );
+        }
+      } else if (e.touches.length === 2 && activeKindRef.current) {
+        const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const dy = cy - touchLast.y;
+        touchLast = {
+          x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+          y: cy,
+        };
+        const next = Math.max(
+          1.2,
+          Math.min(13.5, placeDistRef.current - dy * 0.02),
+        );
+        placeDistRef.current = next;
+        setPlaceDist(Number(next.toFixed(2)));
+      }
+    };
+
+    const handleTouchEnd = () => {
+      if (
+        !touchMoved &&
+        !inspectedLightIdRef.current &&
+        !roomPanelOpenRef.current
+      ) {
+        if (activeKindRef.current) {
+          confirmPlacementRef.current();
+        } else if (aimedLightRef.current) {
           openInspectorRef.current(aimedLightRef.current.id);
         }
       }
+      touchLast = null;
+      touchStartPt = null;
     };
 
     const handleContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -1011,7 +1304,15 @@ export const LightStudio3D: React.FC = () => {
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('resize', handleResize);
     renderer.domElement.addEventListener('mousedown', handleMouseDown);
+    renderer.domElement.addEventListener('click', handleCanvasClick);
     renderer.domElement.addEventListener('contextmenu', handleContextMenu);
+    renderer.domElement.addEventListener('touchstart', handleTouchStart, {
+      passive: false,
+    });
+    renderer.domElement.addEventListener('touchmove', handleTouchMove, {
+      passive: false,
+    });
+    renderer.domElement.addEventListener('touchend', handleTouchEnd);
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -1021,6 +1322,17 @@ export const LightStudio3D: React.FC = () => {
       const now = performance.now();
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
+
+      if (pendingPlayerTeleportRef.current) {
+        playerPos.copy(pendingPlayerTeleportRef.current);
+        velocity.set(0, 0, 0);
+        pendingPlayerTeleportRef.current = null;
+      }
+
+      const hasLevel = Boolean(backdropLevelRef.current);
+      const maxX = hasLevel ? 60 : ROOM_HALF_W - 0.5;
+      const maxZ = hasLevel ? 60 : ROOM_HALF_D - 0.5;
+      const maxY = hasLevel ? 30 : ROOM_H - 0.5;
 
       // Movement
       if (document.pointerLockElement === renderer.domElement) {
@@ -1064,16 +1376,10 @@ export const LightStudio3D: React.FC = () => {
           }
         }
 
-        // Keep player inside the neutral studio room
-        playerPos.x = Math.max(
-          -ROOM_HALF_W + 0.5,
-          Math.min(ROOM_HALF_W - 0.5, playerPos.x),
-        );
-        playerPos.z = Math.max(
-          -ROOM_HALF_D + 0.5,
-          Math.min(ROOM_HALF_D - 0.5, playerPos.z),
-        );
-        playerPos.y = Math.max(EYE_HEIGHT, Math.min(ROOM_H - 0.5, playerPos.y));
+        // Keep player inside the active studio or level bounds
+        playerPos.x = Math.max(-maxX, Math.min(maxX, playerPos.x));
+        playerPos.z = Math.max(-maxZ, Math.min(maxZ, playerPos.z));
+        playerPos.y = Math.max(EYE_HEIGHT, Math.min(maxY, playerPos.y));
       }
 
       camera.position.copy(playerPos);
@@ -1089,26 +1395,20 @@ export const LightStudio3D: React.FC = () => {
       ghostGroup.visible = showGhost;
       if (showGhost) {
         camera.getWorldDirection(forwardVec);
+        const gMaxX = hasLevel ? 60 : ROOM_HALF_W - 0.25;
+        const gMaxZ = hasLevel ? 60 : ROOM_HALF_D - 0.25;
+        const gMaxY = hasLevel ? 30 : ROOM_H - 0.25;
         const gx = Math.max(
-          -ROOM_HALF_W + 0.25,
-          Math.min(
-            ROOM_HALF_W - 0.25,
-            playerPos.x + forwardVec.x * placeDistRef.current,
-          ),
+          -gMaxX,
+          Math.min(gMaxX, playerPos.x + forwardVec.x * placeDistRef.current),
         );
         const gy = Math.max(
-          0.2,
-          Math.min(
-            ROOM_H - 0.25,
-            playerPos.y + forwardVec.y * placeDistRef.current,
-          ),
+          0.15,
+          Math.min(gMaxY, playerPos.y + forwardVec.y * placeDistRef.current),
         );
         const gz = Math.max(
-          -ROOM_HALF_D + 0.25,
-          Math.min(
-            ROOM_HALF_D - 0.25,
-            playerPos.z + forwardVec.z * placeDistRef.current,
-          ),
+          -gMaxZ,
+          Math.min(gMaxZ, playerPos.z + forwardVec.z * placeDistRef.current),
         );
         ghostPosRef.current.set(gx, gy, gz);
         ghostGroup.position.copy(ghostPosRef.current);
@@ -1162,9 +1462,14 @@ export const LightStudio3D: React.FC = () => {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('mousedown', handleMouseDown);
+      renderer.domElement.removeEventListener('click', handleCanvasClick);
       renderer.domElement.removeEventListener('contextmenu', handleContextMenu);
+      renderer.domElement.removeEventListener('touchstart', handleTouchStart);
+      renderer.domElement.removeEventListener('touchmove', handleTouchMove);
+      renderer.domElement.removeEventListener('touchend', handleTouchEnd);
       disposeObject3D(lightsGroup);
       disposeObject3D(ghostGroup);
+      levelMat.dispose();
       renderer.dispose();
       canvasElRef.current = null;
       rendererRef.current = null;
@@ -1172,7 +1477,7 @@ export const LightStudio3D: React.FC = () => {
         mount.removeChild(renderer.domElement);
       }
     };
-  }, [rebuildLights, rebuildGhost]);
+  }, [rebuildLights, rebuildGhost, rebuildLevelBackdrop]);
 
   const inspectedLight =
     inspectedLightId && activeArtifact
@@ -1345,6 +1650,7 @@ export const LightStudio3D: React.FC = () => {
         <button
           type="button"
           onClick={() => {
+            setLevelMenuOpen(false);
             setArtifactMenuOpen(true);
             setCreatingNew(true);
           }}
@@ -1353,6 +1659,85 @@ export const LightStudio3D: React.FC = () => {
         >
           <Plus className="w-4 h-4" />
         </button>
+
+        {/* Neutral Backdrop / Level Loader */}
+        <div className="relative ml-1">
+          <button
+            type="button"
+            onClick={() => {
+              setArtifactMenuOpen(false);
+              setLevelMenuOpen((o) => !o);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-950/85 backdrop-blur-md border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer shadow-lg transition-colors"
+          >
+            {activeArtifact?.levelRelPath ? (
+              <Layers className="w-3.5 h-3.5 text-sky-400" />
+            ) : (
+              <Box className="w-3.5 h-3.5 text-zinc-400" />
+            )}
+            <span className="max-w-[170px] truncate">
+              {backdropLevel?.meta.name ?? 'Neutral Room'}
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+          </button>
+
+          {levelMenuOpen && (
+            <div className="absolute left-0 mt-1.5 w-64 bg-zinc-900/95 backdrop-blur-md border border-zinc-800 rounded-xl shadow-2xl overflow-hidden py-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeArtifact) {
+                    persistArtifact({ ...activeArtifact, levelRelPath: null });
+                  }
+                  setLevelMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left cursor-pointer ${
+                  !activeArtifact?.levelRelPath
+                    ? 'bg-sky-500/15 text-sky-200'
+                    : 'text-zinc-300 hover:bg-zinc-800/80'
+                }`}
+              >
+                <Box className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span className="truncate">Neutral Studio Room</span>
+              </button>
+
+              {flatLevels.length > 0 && (
+                <>
+                  <div className="my-1 border-t border-zinc-800" />
+                  <div className="max-h-56 overflow-y-auto">
+                    {flatLevels.map((opt) => {
+                      const selected =
+                        activeArtifact?.levelRelPath === opt.relPath;
+                      return (
+                        <button
+                          key={opt.relPath}
+                          type="button"
+                          onClick={() => {
+                            if (activeArtifact) {
+                              persistArtifact({
+                                ...activeArtifact,
+                                levelRelPath: opt.relPath,
+                              });
+                            }
+                            setLevelMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left cursor-pointer ${
+                            selected
+                              ? 'bg-sky-500/15 text-sky-200'
+                              : 'text-zinc-300 hover:bg-zinc-800/80'
+                          }`}
+                        >
+                          <Layers className="w-3.5 h-3.5 text-sky-400/80 shrink-0" />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Top-Right: Copied Config Pill + Room Settings Toggle */}
@@ -1517,6 +1902,7 @@ export const LightStudio3D: React.FC = () => {
       {roomPanelOpen && activeArtifact && (
         <RoomSettingsPanel
           room={activeArtifact.room}
+          hasLevelBackdrop={Boolean(activeArtifact.levelRelPath)}
           onChange={handleRoomChange}
           onClose={() => {
             setRoomPanelOpen(false);

@@ -282,6 +282,10 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
   // Camera state: pixels per meter + world offset
   const [zoom, setZoom] = useState(48);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panRef = useRef(pan);
+  panRef.current = pan;
   const isPanningRef = useRef(false);
   const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
@@ -1491,29 +1495,129 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
+  // Non-passive wheel listener: two-finger trackpad scroll pans; Cmd+scroll or trackpad pinch zooms at cursor
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const halfW = canvas.clientWidth / 2;
-    const halfH = canvas.clientHeight / 2;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const curZoom = zoomRef.current;
+      const curPan = panRef.current;
 
-    const worldX = (sx - halfW - pan.x) / zoom;
-    const worldZ = (sy - halfH - pan.y) / zoom;
+      if (e.metaKey || e.ctrlKey) {
+        const rect = canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const halfW = canvas.clientWidth / 2;
+        const halfH = canvas.clientHeight / 2;
 
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    const nextZoom = Math.max(12, Math.min(180, zoom * factor));
+        const worldX = (sx - halfW - curPan.x) / curZoom;
+        const worldZ = (sy - halfH - curPan.y) / curZoom;
 
-    setZoom(nextZoom);
-    setPan({
-      x: sx - halfW - worldX * nextZoom,
-      y: sy - halfH - worldZ * nextZoom,
-    });
-  };
+        const sensitivity = e.ctrlKey ? 0.01 : 0.004;
+        const factor = Math.exp(
+          Math.max(-0.5, Math.min(0.5, -e.deltaY * sensitivity)),
+        );
+        const nextZoom = Math.max(12, Math.min(180, curZoom * factor));
+
+        zoomRef.current = nextZoom;
+        const nextPan = {
+          x: sx - halfW - worldX * nextZoom,
+          y: sy - halfH - worldZ * nextZoom,
+        };
+        panRef.current = nextPan;
+        setZoom(nextZoom);
+        setPan(nextPan);
+      } else {
+        const nextPan = {
+          x: curPan.x - e.deltaX,
+          y: curPan.y - e.deltaY,
+        };
+        panRef.current = nextPan;
+        setPan(nextPan);
+      }
+    };
+
+    // Two-finger touch pan & pinch-to-zoom on touch screens
+    let prevTouchMid: { x: number; y: number } | null = null;
+    let prevTouchDist = 0;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        prevTouchMid = {
+          x: (t0.clientX + t1.clientX) / 2,
+          y: (t0.clientY + t1.clientY) / 2,
+        };
+        prevTouchDist = Math.hypot(
+          t1.clientX - t0.clientX,
+          t1.clientY - t0.clientY,
+        );
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && prevTouchMid) {
+        e.preventDefault();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const mid = {
+          x: (t0.clientX + t1.clientX) / 2,
+          y: (t0.clientY + t1.clientY) / 2,
+        };
+        const d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+
+        const curZoom = zoomRef.current;
+        const curPan = panRef.current;
+        let nextZoom = curZoom;
+        let nextPan = {
+          x: curPan.x + (mid.x - prevTouchMid.x),
+          y: curPan.y + (mid.y - prevTouchMid.y),
+        };
+
+        if (prevTouchDist > 10 && d > 10) {
+          const rect = canvas.getBoundingClientRect();
+          const sx = mid.x - rect.left;
+          const sy = mid.y - rect.top;
+          const halfW = canvas.clientWidth / 2;
+          const halfH = canvas.clientHeight / 2;
+          const worldX = (sx - halfW - nextPan.x) / curZoom;
+          const worldZ = (sy - halfH - nextPan.y) / curZoom;
+          nextZoom = Math.max(12, Math.min(180, curZoom * (d / prevTouchDist)));
+          nextPan = {
+            x: sx - halfW - worldX * nextZoom,
+            y: sy - halfH - worldZ * nextZoom,
+          };
+        }
+
+        zoomRef.current = nextZoom;
+        panRef.current = nextPan;
+        setZoom(nextZoom);
+        setPan(nextPan);
+        prevTouchMid = mid;
+        prevTouchDist = d;
+      }
+    };
+
+    const onTouchEnd = () => {
+      prevTouchMid = null;
+      prevTouchDist = 0;
+    };
+
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd);
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+    };
+  }, []);
 
   const handleSavePoiDraft = async () => {
     if (!singleSelectedPoi) return;
@@ -1795,7 +1899,6 @@ export const FloorPlan2D: React.FC<FloorPlan2DProps> = ({
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
-            onWheel={handleWheel}
             onContextMenu={(e) => e.preventDefault()}
             className={`block w-full h-full ${
               tool === 'line' ||

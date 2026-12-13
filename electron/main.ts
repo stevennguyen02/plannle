@@ -5,6 +5,7 @@ import {
   ipcMain,
   net,
   protocol,
+  session,
   shell,
 } from 'electron';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import type {
   LevelMeta,
   LightArtifact,
   PoiData,
+  SoundArtifact,
   StickyNoteData,
 } from '../shared/types';
 
@@ -65,7 +67,10 @@ function registerAssetProtocol(): void {
     try {
       const url = new URL(request.url);
       const relPath = decodeURIComponent(url.pathname).replace(/^\/+/, '');
-      const absPath = store.resolveProjectPath(relPath);
+      const absPath =
+        url.hostname === 'library'
+          ? store.resolveSampleLibraryPath(relPath)
+          : store.resolveProjectPath(relPath);
       return net.fetch(pathToFileURL(absPath).toString());
     } catch {
       return new Response('Asset not found', { status: 404 });
@@ -206,9 +211,71 @@ function registerIpcHandlers(): void {
   ipcMain.handle('plannle:deleteLightArtifact', (_e, artifactId: string) =>
     store.deleteLightArtifact(artifactId),
   );
+
+  ipcMain.handle('plannle:listSoundArtifacts', () =>
+    store.listSoundArtifacts(),
+  );
+  ipcMain.handle('plannle:createSoundArtifact', (_e, name: string) =>
+    store.createSoundArtifact(name),
+  );
+  ipcMain.handle('plannle:saveSoundArtifact', (_e, artifact: SoundArtifact) =>
+    store.saveSoundArtifact(artifact),
+  );
+  ipcMain.handle('plannle:deleteSoundArtifact', (_e, artifactId: string) =>
+    store.deleteSoundArtifact(artifactId),
+  );
+  ipcMain.handle('plannle:listSampleLibrary', () =>
+    store.listSampleLibrary(),
+  );
+  ipcMain.handle('plannle:uploadSamplesToLibrary', async () => {
+    const res = await dialog.showOpenDialog({
+      title: 'Upload Audio Samples or SFZ Instruments to Library',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: 'Audio & SFZ Instruments',
+          extensions: [
+            'sfz',
+            'wav',
+            'mp3',
+            'ogg',
+            'flac',
+            'm4a',
+            'webm',
+            'aif',
+            'aiff',
+          ],
+        },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    const added = [];
+    for (const filePath of res.filePaths) {
+      added.push(await store.uploadSampleToLibrary(filePath));
+    }
+    return added;
+  });
+  ipcMain.handle(
+    'plannle:deleteSampleFromLibrary',
+    (_e, instrumentId: string) => store.deleteSampleFromLibrary(instrumentId),
+  );
 }
 
 app.whenReady().then(() => {
+  const allowedPermissions = new Set([
+    'midi',
+    'midiSysex',
+    'pointerLock',
+    'fullscreen',
+  ]);
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+    allowedPermissions.has(permission),
+  );
+  session.defaultSession.setPermissionRequestHandler(
+    (_wc, permission, callback) => {
+      callback(allowedPermissions.has(permission));
+    },
+  );
   store = new ProjectStore(app.getPath('userData'));
   registerAssetProtocol();
   registerIpcHandlers();

@@ -49,6 +49,20 @@ const api: PlannleAPI = {
     ipcRenderer.invoke('plannle:saveLightArtifact', artifact),
   deleteLightArtifact: (artifactId) =>
     ipcRenderer.invoke('plannle:deleteLightArtifact', artifactId),
+
+  listSoundArtifacts: () => ipcRenderer.invoke('plannle:listSoundArtifacts'),
+  createSoundArtifact: (name) =>
+    ipcRenderer.invoke('plannle:createSoundArtifact', name),
+  saveSoundArtifact: (artifact) =>
+    ipcRenderer.invoke('plannle:saveSoundArtifact', artifact),
+  deleteSoundArtifact: (artifactId) =>
+    ipcRenderer.invoke('plannle:deleteSoundArtifact', artifactId),
+
+  listSampleLibrary: () => ipcRenderer.invoke('plannle:listSampleLibrary'),
+  uploadSamplesToLibrary: () =>
+    ipcRenderer.invoke('plannle:uploadSamplesToLibrary'),
+  deleteSampleFromLibrary: (instrumentId) =>
+    ipcRenderer.invoke('plannle:deleteSampleFromLibrary', instrumentId),
 };
 
 contextBridge.exposeInMainWorld('plannle', api);

@@ -568,7 +568,16 @@ export const Walkthrough3D: React.FC<Walkthrough3DProps> = ({
 
     const requestLock = () => {
       if (activeModalRef.current) return;
-      renderer.domElement.requestPointerLock?.();
+      try {
+        const res = renderer.domElement.requestPointerLock?.() as
+          | Promise<void>
+          | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {});
+        }
+      } catch {
+        // ignore pointer lock rejections
+      }
     };
 
     const handlePointerLockChange = () => {
@@ -626,14 +635,84 @@ export const Walkthrough3D: React.FC<Walkthrough3DProps> = ({
     const handleMouseDown = (e: MouseEvent) => {
       if (activeModalRef.current) return;
       if (document.pointerLockElement !== renderer.domElement) {
-        requestLock();
         return;
       }
-      if (e.button === 0) {
-        interactWithHover();
-      } else if (e.button === 2) {
+      if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
         createStickyAtHover();
+      } else if (e.button === 0) {
+        interactWithHover();
       }
+    };
+
+    const handleCanvasClick = () => {
+      if (activeModalRef.current) return;
+      if (document.pointerLockElement !== renderer.domElement) {
+        requestLock();
+      }
+    };
+
+    // Touch support (1-finger drag to look, tap to interact, 2-finger drag to move)
+    let touchLast: { x: number; y: number } | null = null;
+    let touchStartPt: { x: number; y: number } | null = null;
+    let touchMoved = false;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (activeModalRef.current) return;
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        touchLast = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        touchStartPt = { ...touchLast };
+        touchMoved = false;
+      } else if (e.touches.length === 2) {
+        touchLast = {
+          x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+          y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+        };
+        touchMoved = true;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (activeModalRef.current || !touchLast) return;
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        const x = e.touches[0].clientX;
+        const y = e.touches[0].clientY;
+        const dx = x - touchLast.x;
+        const dy = y - touchLast.y;
+        touchLast = { x, y };
+        if (
+          touchStartPt &&
+          Math.hypot(x - touchStartPt.x, y - touchStartPt.y) > 8
+        ) {
+          touchMoved = true;
+        }
+        yaw -= dx * 0.004;
+        pitch = Math.max(
+          -Math.PI / 2 + 0.04,
+          Math.min(Math.PI / 2 - 0.04, pitch - dy * 0.004),
+        );
+      } else if (e.touches.length === 2) {
+        const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const dx = cx - touchLast.x;
+        const dy = cy - touchLast.y;
+        touchLast = { x: cx, y: cy };
+        const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        const rgt = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const nx = playerPos.x + (fwd.x * -dy + rgt.x * dx) * 0.02;
+        const nz = playerPos.z + (fwd.z * -dy + rgt.z * dx) * 0.02;
+        if (!collidesWithWalls(nx, playerPos.z)) playerPos.x = nx;
+        if (!collidesWithWalls(playerPos.x, nz)) playerPos.z = nz;
+      }
+    };
+
+    const handleTouchEnd = () => {
+      if (!touchMoved && !activeModalRef.current) {
+        interactWithHover();
+      }
+      touchLast = null;
+      touchStartPt = null;
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -713,7 +792,15 @@ export const Walkthrough3D: React.FC<Walkthrough3DProps> = ({
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('resize', handleResize);
     renderer.domElement.addEventListener('mousedown', handleMouseDown);
+    renderer.domElement.addEventListener('click', handleCanvasClick);
     renderer.domElement.addEventListener('contextmenu', handleContextMenu);
+    renderer.domElement.addEventListener('touchstart', handleTouchStart, {
+      passive: false,
+    });
+    renderer.domElement.addEventListener('touchmove', handleTouchMove, {
+      passive: false,
+    });
+    renderer.domElement.addEventListener('touchend', handleTouchEnd);
 
     // Wall collision helper (circle vs 2D wall segments)
     const collidesWithWalls = (nx: number, nz: number): boolean => {
@@ -912,7 +999,11 @@ export const Walkthrough3D: React.FC<Walkthrough3DProps> = ({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('mousedown', handleMouseDown);
+      renderer.domElement.removeEventListener('click', handleCanvasClick);
       renderer.domElement.removeEventListener('contextmenu', handleContextMenu);
+      renderer.domElement.removeEventListener('touchstart', handleTouchStart);
+      renderer.domElement.removeEventListener('touchmove', handleTouchMove);
+      renderer.domElement.removeEventListener('touchend', handleTouchEnd);
       renderer.dispose();
       canvasElRef.current = null;
       if (renderer.domElement.parentNode === mount) {

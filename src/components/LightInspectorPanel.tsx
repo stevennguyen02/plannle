@@ -460,8 +460,8 @@ export const LightInspectorPanel: React.FC<LightInspectorPanelProps> = ({
                 <ScrubNumberInput
                   value={light.position[idx]}
                   unit="m"
-                  min={idx === 1 ? 0.15 : -7.6}
-                  max={idx === 1 ? 6.8 : 7.6}
+                  min={idx === 1 ? 0.1 : -60}
+                  max={idx === 1 ? 30 : 60}
                   step={0.1}
                   decimals={2}
                   className="w-full py-1 px-2"
@@ -539,6 +539,7 @@ export const LightInspectorPanel: React.FC<LightInspectorPanelProps> = ({
 
 interface RoomSettingsPanelProps {
   room: LightRoomSettings;
+  hasLevelBackdrop: boolean;
   onChange: (next: LightRoomSettings) => void;
   onClose: () => void;
 }
@@ -552,6 +553,7 @@ const BACKDROP_PRESETS = [
 
 export const RoomSettingsPanel: React.FC<RoomSettingsPanelProps> = ({
   room,
+  hasLevelBackdrop,
   onChange,
   onClose,
 }) => {
@@ -626,6 +628,14 @@ export const RoomSettingsPanel: React.FC<RoomSettingsPanelProps> = ({
           decimals={2}
           onChange={(exposure) => patch({ exposure })}
         />
+
+        {hasLevelBackdrop && (
+          <ToggleRow
+            label="Neutral Ceiling"
+            checked={room.showCeiling !== false}
+            onChange={(showCeiling) => patch({ showCeiling })}
+          />
+        )}
 
         <ToggleRow
           label="Look-Dev Reference Props"

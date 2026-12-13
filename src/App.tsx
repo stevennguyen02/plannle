@@ -23,6 +23,8 @@ import { LevelTreeSidebar } from './components/LevelTreeSidebar';
 import { FloorPlan2D } from './components/FloorPlan2D';
 import { Walkthrough3D } from './components/Walkthrough3D';
 import { LightStudio3D } from './components/LightStudio3D';
+import { DawStudio } from './components/DawStudio';
+import { SettingsCogButton } from './components/SettingsCogButton';
 import { StudioStub, type StudioTab } from './components/StudioStub';
 
 function findFirstLevel(nodes: LevelTreeNode[]): string | null {
@@ -306,7 +308,7 @@ export default function App() {
             [
               { id: 'levels', label: 'Levels', icon: Layers },
               { id: 'lighting', label: 'Light Studio', icon: Sun },
-              { id: 'daw', label: 'Light DAW', icon: Music },
+              { id: 'daw', label: 'DAW', icon: Music },
               { id: 'ui', label: 'UI Studio', icon: Layout },
             ] as const
           ).map((tab) => {
@@ -362,6 +364,7 @@ export default function App() {
               </button>
             </div>
           )}
+          <SettingsCogButton />
         </div>
       </header>
 
@@ -414,7 +417,9 @@ export default function App() {
             )}
           </>
         ) : studio === 'lighting' ? (
-          <LightStudio3D />
+          <LightStudio3D levelTree={levelTree} />
+        ) : studio === 'daw' ? (
+          <DawStudio />
         ) : (
           <StudioStub studio={studio} />
         )}
