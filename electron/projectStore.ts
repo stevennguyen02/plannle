@@ -1076,6 +1076,73 @@ export class ProjectStore {
         return Number.isFinite(n) ? n : undefined;
       };
 
+      const findSampleInDir = async (
+        rootDir: string,
+        targetBasenameLower: string,
+        depth = 0,
+      ): Promise<string | null> => {
+        if (depth > 3) return null;
+        let entries;
+        try {
+          entries = await fs.readdir(rootDir, { withFileTypes: true });
+        } catch {
+          return null;
+        }
+        for (const entry of entries) {
+          if (
+            entry.isFile() &&
+            entry.name.toLowerCase() === targetBasenameLower
+          ) {
+            return path.join(rootDir, entry.name);
+          }
+        }
+        for (const entry of entries) {
+          if (entry.isDirectory() && !entry.name.startsWith('.')) {
+            const found = await findSampleInDir(
+              path.join(rootDir, entry.name),
+              targetBasenameLower,
+              depth + 1,
+            );
+            if (found) return found;
+          }
+        }
+        return null;
+      };
+
+      const resolveSfzSamplePath = async (
+        relSample: string,
+      ): Promise<string | null> => {
+        const direct = path.resolve(sfzDir, relSample);
+        if (existsSync(direct)) return direct;
+        const base = path.basename(relSample);
+        const parentDir = path.dirname(sfzDir);
+        for (const root of [sfzDir, parentDir]) {
+          for (const sub of [
+            '',
+            'samples',
+            'Samples',
+            'audio',
+            'Audio',
+            'wav',
+            'WAV',
+          ]) {
+            const candidate = sub
+              ? path.resolve(root, sub, relSample)
+              : path.resolve(root, relSample);
+            if (existsSync(candidate)) return candidate;
+            const byBase = sub
+              ? path.resolve(root, sub, base)
+              : path.resolve(root, base);
+            if (existsSync(byBase)) return byBase;
+          }
+        }
+        const inSfzDir = await findSampleInDir(sfzDir, base.toLowerCase(), 0);
+        if (inSfzDir) return inSfzDir;
+        return findSampleInDir(parentDir, base.toLowerCase(), 0);
+      };
+
+      const missingSamples: string[] = [];
+
       let secMatch: RegExpExecArray | null;
       while ((secMatch = sectionRegex.exec(cleaned)) !== null) {
         const kind = secMatch[1].toLowerCase();
@@ -1097,8 +1164,11 @@ export class ProjectStore {
           }
           if (!merged.sample) continue;
           const relSample = (defaultPath + merged.sample).replace(/\\/g, '/');
-          const absSamplePath = path.resolve(sfzDir, relSample);
-          if (!existsSync(absSamplePath)) continue;
+          const absSamplePath = await resolveSfzSamplePath(relSample);
+          if (!absSamplePath) {
+            if (missingSamples.length < 3) missingSamples.push(relSample);
+            continue;
+          }
 
           let destFilename = copiedMap.get(absSamplePath);
           if (!destFilename) {
@@ -1157,9 +1227,11 @@ export class ProjectStore {
 
       if (zones.length === 0) {
         await fs.rm(destDir, { recursive: true, force: true });
-        throw new Error(
-          'No playable <region> sample files were found in that .sfz file.',
-        );
+        const detail =
+          missingSamples.length > 0
+            ? `Could not find referenced audio file "${missingSamples[0]}" next to ${path.basename(sourcePath)}.`
+            : `No playable <region> sample files were found in ${path.basename(sourcePath)}.`;
+        throw new Error(detail);
       }
 
       instrument = {

@@ -167,6 +167,7 @@ export const DawLineView: React.FC<DawLineViewProps> = ({
   const [sampleLibrary, setSampleLibrary] = useState<DawSampleInstrument[]>([]);
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const [uploadingSamples, setUploadingSamples] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const sampleMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Mix panel & right-click context menu state (Line / Layer / Note / Pad levels)
@@ -1430,8 +1431,14 @@ export const DawLineView: React.FC<DawLineViewProps> = ({
 
   const activeModeInstrument = isDrums ? (line.drumKit ?? null) : line.instrument;
 
+  const formatIpcError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+  };
+
   const handleUploadSamples = async () => {
     setUploadingSamples(true);
+    setUploadError(null);
     try {
       const added = await window.plannle.uploadSamplesToLibrary();
       if (added.length > 0) {
@@ -1446,6 +1453,8 @@ export const DawLineView: React.FC<DawLineViewProps> = ({
         }
         setSampleMenuOpen(false);
       }
+    } catch (err) {
+      setUploadError(formatIpcError(err));
     } finally {
       setUploadingSamples(false);
     }
@@ -1489,6 +1498,7 @@ export const DawLineView: React.FC<DawLineViewProps> = ({
 
   const handleUploadAndAssignPad = async (midi: number) => {
     setUploadingSamples(true);
+    setUploadError(null);
     try {
       const added = await window.plannle.uploadSamplesToLibrary();
       if (added.length > 0) {
@@ -1501,6 +1511,8 @@ export const DawLineView: React.FC<DawLineViewProps> = ({
         );
         onUpdateLine({ ...line, drumPads: nextPads });
       }
+    } catch (err) {
+      setUploadError(formatIpcError(err));
     } finally {
       setUploadingSamples(false);
     }
@@ -1978,6 +1990,20 @@ export const DawLineView: React.FC<DawLineViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Upload Error Notice */}
+      {uploadError && (
+        <div className="px-4 py-1.5 bg-rose-500/15 border-b border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-200 shrink-0">
+          <span className="truncate">{uploadError}</span>
+          <button
+            type="button"
+            onClick={() => setUploadError(null)}
+            className="text-rose-300 hover:text-white text-[11px] font-medium cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Loop Recording Region Notice */}
       {loopHint && (
